@@ -27,11 +27,12 @@
 
    `chart[0]` seeds with the start symbol's productions, dot at 0, origin
    0. Processing `chart[i]` to a fixed point (new items can add further
-   items to the SAME set, which is how epsilon productions and
-   left-recursion resolve without special-casing) applies, for every item
-   in the set:
+   items to the SAME set, which is how left-recursion resolves without
+   special-casing) applies, for every item in the set:
      - PREDICTOR (dot before a nonterminal B): add `B -> .gamma` at origin
-       `i` to `chart[i]` for every production of B.
+       `i` to `chart[i]` for every production of B. If B can derive the
+       empty string, also add the dot-advanced item to `chart[i]` (Aycock
+       & Horspool, "Practical Earley Parsing", 2002).
      - SCANNER (dot before a terminal t): if the i-th input token is t,
        add the dot-advanced item to `chart[i+1]`.
      - COMPLETER (dot at the end of the rhs, i.e. the item is "finished"

@@ -11,8 +11,7 @@
         grammar naive recursive-descent/LL parsers cannot handle
         (ambiguous) but Earley parses (recognizes) without difficulty.
      2. A grammar with an epsilon production, to test Earley's
-        well-known ability to handle empty derivations without
-        special-casing.
+        ability to handle empty derivations.
      3. The left-recursive grammar E -> E+T | T, T -> "n" -- a grammar an
         LL(k)/recursive-descent parser cannot handle directly (it would
         loop forever predicting E), which Earley handles because
@@ -183,6 +182,55 @@ struct
       val () = check "[] NOT recognized" (not (E.recognize timeFlies []))
       val () = check "\"an\" alone NOT recognized (Det needs a following N)"
                  (not (E.recognize timeFlies ["an"]))
+
+      val () = section "several nullable symbols in one rule"
+      val twoNull = grammar ("S", [prod ("S", [nt "A", nt "A"]), prod ("A", [])])
+      val () = check "S -> A A recognizes []" (E.recognize twoNull [])
+      val () = checkTree "parse []"
+                 (E.Node ("S", [E.Node ("A", []), E.Node ("A", [])]),
+                  E.parse twoNull [])
+      val () = check "S -> A A rejects \"x\"" (not (E.recognize twoNull ["x"]))
+      val nullThenTerm =
+        grammar ("S", [prod ("S", [nt "A", nt "A", t "x"]), prod ("A", [])])
+      val () = check "S -> A A x recognizes \"x\"" (E.recognize nullThenTerm ["x"])
+      val () = check "S -> A A x rejects []" (not (E.recognize nullThenTerm []))
+      val indirect =
+        grammar ("S", [prod ("S", [nt "A", nt "B"]), prod ("A", []),
+                       prod ("B", [nt "A"])])
+      val () = checkTree "S -> A B, B -> A parses []"
+                 (E.Node ("S", [E.Node ("A", []), E.Node ("B", [E.Node ("A", [])])]),
+                  E.parse indirect [])
+
+      val () = section "parse terminates on recursive nullable grammars"
+      (* These inputs are ambiguous, so check that the tree is a valid
+         derivation of the input rather than which one it is. *)
+      fun rootSym (E.Leaf s) = E.Term s
+        | rootSym (E.Node (n, _)) = E.NonTerm n
+      fun leaves (E.Leaf s) = [s]
+        | leaves (E.Node (_, cs)) = List.concat (List.map leaves cs)
+      fun follows _ (E.Leaf _) = true
+        | follows (g : E.grammar) (E.Node (n, cs)) =
+            List.exists (fn p => p = prod (n, List.map rootSym cs)) (#prods g)
+            andalso List.all (follows g) cs
+      fun checkValid name g input =
+        check name
+          (case E.parse g input of
+               NONE => false
+             | SOME tr => rootSym tr = E.NonTerm (#start g)
+                          andalso leaves tr = input andalso follows g tr)
+      val ss = grammar ("S", [prod ("S", [nt "S", nt "S"]), prod ("S", [t "a"]),
+                              prod ("S", [])])
+      val () = checkValid "S -> S S | a | eps on []" ss []
+      val () = checkValid "S -> S S | a | eps on \"a a\"" ss ["a", "a"]
+      val () = check "S -> S S | a | eps rejects \"a b\"" (E.parse ss ["a", "b"] = NONE)
+      val aba =
+        grammar ("S", [prod ("S", [nt "A", nt "B", nt "A"]),
+                       prod ("B", [nt "B", nt "A", nt "A"]),
+                       prod ("B", [t "b"]), prod ("B", []), prod ("A", [nt "B"])])
+      val () = checkValid "S -> A B A on \"b b\"" aba ["b", "b"]
+      val cyclic = grammar ("A", [prod ("A", [nt "B"]), prod ("B", [nt "A"]),
+                                  prod ("B", [t "b"])])
+      val () = checkValid "unit cycle A -> B, B -> A | b on \"b\"" cyclic ["b"]
     in
       Harness.run ()
     end

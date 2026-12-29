@@ -36,12 +36,35 @@ struct
     #dot a = #dot b andalso #origin a = #origin b
     andalso #lhs (#prod a) = #lhs (#prod b) andalso #rhs (#prod a) = #rhs (#prod b)
 
+  (* The nonterminals that derive the empty string: the least set closed
+     under "every rhs symbol is a nonterminal already in the set". *)
+  fun nullables (g : grammar) : string list =
+    let
+      fun isIn ns n = List.exists (fn x => x = n) ns
+      fun allIn ns rhs =
+        List.all (fn NonTerm n => isIn ns n | Term _ => false) rhs
+      fun grow ns =
+        let
+          val ns' =
+            List.foldl
+              (fn (p : production, acc) =>
+                 if not (isIn acc (#lhs p)) andalso allIn acc (#rhs p)
+                 then #lhs p :: acc else acc)
+              ns (#prods g)
+        in
+          if length ns' = length ns then ns else grow ns'
+        end
+    in
+      grow []
+    end
+
   (* Build the full Earley chart for `words` under `g`: an (n+1)-element
      array of item lists, chart[k] being the item set at input position
      k (0 = before any input, n = after all of it). *)
   fun buildChart (g : grammar) (words : string list) =
     let
       val n = length words
+      val nullable = nullables g
       val chart : item list ref Array.array = Array.tabulate (n + 1, fn _ => ref [])
 
       fun addItem k it =
@@ -53,11 +76,14 @@ struct
       val () = List.app (fn p => addItem 0 { prod = p, dot = 0, origin = 0 }) startProds
 
       (* Process chart[k] to a fixed point: predictor/completer only ever
-         add MORE items to chart[k] itself, so re-scanning `!r` as it
-         grows (rather than a single pass) is what makes epsilon
-         productions and left recursion resolve correctly with no
-         special-casing. Scanner adds to chart[k+1], picked up when that
-         column is processed in turn. *)
+         add MORE items to chart[k] itself, so `!r` is re-scanned as it
+         grows (rather than in a single pass), which is what makes left
+         recursion resolve. That alone is not enough for epsilon
+         productions: a nonterminal can be completed over [k, k) before
+         a later item starts waiting on it, so the predictor also steps
+         the dot over a nullable nonterminal (Aycock & Horspool 2002).
+         Scanner adds to chart[k+1], picked up when that column is
+         processed in turn. *)
       fun processPos k =
         let
           val r = Array.sub (chart, k)
@@ -87,9 +113,12 @@ struct
                         end
                     | SOME (NonTerm nt) =>
                         (* PREDICTOR: add every production of `nt`, dot
-                           at 0, origin here. *)
+                           at 0, origin here; if `nt` can be empty,
+                           also advance past it. *)
                         let val preds = List.filter (fn p => #lhs p = nt) (#prods g)
-                        in List.app (fn p => addItem k { prod = p, dot = 0, origin = k }) preds
+                        in List.app (fn p => addItem k { prod = p, dot = 0, origin = k }) preds;
+                           if List.exists (fn x => x = nt) nullable
+                           then addItem k (advanceDot it) else ()
                         end
                     | SOME (Term tstr) =>
                         (* SCANNER: if the k-th input token matches,
@@ -128,7 +157,10 @@ struct
      same question for a whole rhs list consuming exactly [i,j). Correct
      (and unique) whenever the grammar is unambiguous for this input;
      for an ambiguous input this returns the first derivation the search
-     happens to find. *)
+     happens to find. `open_` lists the (nonterminal, i, j) goals being
+     derived further up; meeting one again fails that branch, which keeps
+     nullable and cyclic grammars from recursing forever. Nothing is lost:
+     a smallest derivation never contains a goal inside itself. *)
   fun deriveTree (g : grammar) (chart : item list ref Array.array) (n : int) (words : string list) =
     let
       fun completedAt (nt, i, j) =
@@ -139,39 +171,42 @@ struct
              andalso #origin it = i)
           (!(Array.sub (chart, j)))
 
-      fun deriveSym (Term tstr, i, j) =
+      fun deriveSym _ (Term tstr, i, j) =
             if j = i + 1 andalso i < n andalso List.nth (words, i) = tstr
             then SOME (Leaf tstr)
             else NONE
-        | deriveSym (NonTerm nt, i, j) =
+        | deriveSym open_ (NonTerm nt, i, j) =
             let
-              val candidates = completedAt (nt, i, j)
+              val goal = (nt, i, j)
+              val candidates =
+                if List.exists (fn x => x = goal) open_ then []
+                else completedAt goal
               fun tryCandidates [] = NONE
                 | tryCandidates (it :: rest) =
-                    (case deriveSeq (#rhs (#prod it), i, j) of
+                    (case deriveSeq (goal :: open_) (#rhs (#prod it), i, j) of
                          SOME ts => SOME (Node (nt, ts))
                        | NONE => tryCandidates rest)
             in
               tryCandidates candidates
             end
 
-      and deriveSeq ([], i, j) = if i = j then SOME [] else NONE
-        | deriveSeq (s :: ss, i, j) =
+      and deriveSeq _ ([], i, j) = if i = j then SOME [] else NONE
+        | deriveSeq open_ (s :: ss, i, j) =
             let
               fun tryFrom m =
                 if m > j then NONE
                 else
-                  case deriveSym (s, i, m) of
+                  case deriveSym open_ (s, i, m) of
                       NONE => tryFrom (m + 1)
                     | SOME t =>
-                        (case deriveSeq (ss, m, j) of
+                        (case deriveSeq open_ (ss, m, j) of
                              SOME ts => SOME (t :: ts)
                            | NONE => tryFrom (m + 1))
             in
               tryFrom i
             end
     in
-      deriveSym (NonTerm (#start g), 0, n)
+      deriveSym [] (NonTerm (#start g), 0, n)
     end
 
   fun parse g words =
