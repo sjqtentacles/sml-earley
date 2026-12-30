@@ -28,11 +28,13 @@ holds every item whose dot currently sits at input position `i`.
 
 `chart[0]` seeds with the start symbol's productions (dot 0, origin 0).
 Processing `chart[i]` to a fixed point -- new items can add further items to
-the SAME set, which is exactly how epsilon productions and left recursion
-resolve without any special-casing -- applies, per item:
+the SAME set, which is exactly how left recursion resolves without any
+special-casing -- applies, per item:
 
 - **Predictor** (dot before a nonterminal B): add `B -> .gamma` at origin
-  `i` to `chart[i]` for every production of B.
+  `i` to `chart[i]` for every production of B. If B can derive the empty
+  string, also add the dot-advanced item to `chart[i]` (Aycock & Horspool,
+  "Practical Earley Parsing", 2002).
 - **Scanner** (dot before a terminal `t`): if input token `i` is `t`, add
   the dot-advanced item to `chart[i+1]`.
 - **Completer** (dot at the end of the rhs, "finished" for nonterminal A
@@ -139,14 +141,14 @@ examples/
   demo.sml     four grammars: ambiguous, epsilon, left-recursive, toy NL
 test/
   harness.sml  shared assertion harness
-  test.sml     34 checks across the same four grammars
+  test.sml     45 checks across these grammars
   entry.sml / main.sml
 tools/polybuild Poly/ML build wrapper
 ```
 
 ## Tests
 
-34 deterministic checks across four classic textbook grammars:
+45 deterministic checks, mostly across four classic textbook grammars:
 
 - **Ambiguous arithmetic** (`E -> E+E | E*E | id`), famous as a grammar
   naive recursive-descent/LL parsers cannot handle directly but Earley
@@ -154,11 +156,13 @@ tools/polybuild Poly/ML build wrapper
   `id + id * id` (two valid derivations). Negative cases: dangling
   operator, missing operator, leading operator, empty input.
 - **An epsilon production** (`S -> A B; A -> a A | eps; B -> b`), testing
-  Earley's well-known ability to handle empty derivations with no
-  special-casing in the algorithm. Exact parse trees checked for `"b"`
+  Earley's ability to handle empty derivations. Exact parse trees checked for `"b"`
   (`A` matches epsilon) and `"a b"`.
 - **A grammar referencing an undefined nonterminal**, checked to fail
   gracefully (`recognize`/`parse` return `false`/`NONE`) rather than crash.
+- **Nullable and cyclic grammars** (several nullable symbols in one rule,
+  `S -> S S | a | eps`, a unit cycle), checked to be recognized and to parse
+  in finite time.
 - **Left recursion** (`E -> E+T | T; T -> n`), a grammar an LL(k)/
   recursive-descent parser cannot handle directly (it would loop forever
   predicting `E`), which Earley handles because prediction never recurses
